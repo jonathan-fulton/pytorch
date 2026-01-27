@@ -267,6 +267,45 @@ def is_wait_tensor_from_all_gather_into_tensor(node: torch.fx.Node) -> bool:
     return is_wait_tensor(node) and is_all_gather_into_tensor(node.args[0])  # type: ignore[arg-type]
 
 
+def is_fsdp_all_gather(
+    node: torch.fx.Node, node_ancestors: OrderedSet[torch.fx.Node]
+) -> bool:
+    """
+    Check if the node is a FSDP-related all_gather by its recursive ancestors.
+    On the path from the all-gather to its originate placeholder, there should not be any compute node
+    So there should be ONLY ONE placeholder in its recursive ancestors.
+    """
+    if not is_all_gather_into_tensor(node):
+        return False
+
+    seen_placeholders = 0
+    for ancestor in node_ancestors:
+        if ancestor.op == "placeholder":
+            seen_placeholders += 1
+
+    return seen_placeholders == 1
+
+
+def is_fsdp_reduce_scatter(
+    node: torch.fx.Node,
+    node_users: OrderedSet[torch.fx.Node],
+) -> bool:
+    """
+    Check if the node is a FSDP-related reduce_scatter by its recursive users.
+    On the path from the reduce-scatter to its output gradient, there should not be any compute node
+    So the recursive users should not contain inputs that are placeholders
+    """
+    if not is_reduce_scatter_tensor(node):
+        return False
+
+    for user in node_users:
+        for input_node in user.all_input_nodes:
+            if input_node.op == "placeholder":
+                return False
+
+    return True
+
+
 def collect_node_descendants(
     graph: torch.fx.Graph,
 ) -> dict[torch.fx.Node, OrderedSet[torch.fx.Node]]:
